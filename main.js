@@ -107,7 +107,7 @@
     const plannerSummary = one('[data-plan-estimate]');
     if (plannerSummary) {
       plannerSummary.hidden = !selected.length;
-      plannerSummary.textContent = selected.length ? 'В памятке: '+selected.map(row => row.label).join(', ')+'. Ориентир: '+total+'.' : '';
+      plannerSummary.textContent = selected.length ? 'В заявке: '+selected.map(row => row.label).join(', ')+'. Ориентир: '+total+'.' : '';
     }
     if (announce) {
       const announcePrice = !one('[data-estimate-total][aria-live]');
@@ -127,10 +127,6 @@
       }
     }
   });
-  if (!one('[data-plan-estimate]') && one('#checklist')) {
-    const summary = document.createElement('p'); summary.dataset.planEstimate = ''; summary.className = 'plan-estimate';
-    summary.hidden = true; one('#checklist').before(summary);
-  }
   updateEstimate(false);
   window.addEventListener('pageshow', () => updateEstimate(false));
 
@@ -148,114 +144,89 @@
     range.addEventListener('input', update); range.addEventListener('change', update); update();
   }
 
-  const purpose = one('#purpose'), checklist = one('#checklist'), feedback = one('#feedback');
-  if (!purpose || !checklist) return;
-  purpose.disabled = false;
-  const prompts = {
-    first: ['Выпишите вопросы, на которые хотите получить ответ.', 'Соберите снимки и заключения, если они у вас есть.', 'Отметьте, что для вас важно в плане визитов.'],
-    care: ['Вспомните, когда проходили гигиену.', 'Запишите названия средств для домашнего ухода.', 'Отметьте, что хотите уточнить у гигиениста.'],
-    restore: ['Соберите имеющиеся снимки и сведения о предыдущем лечении.', 'Подготовьте вопросы о материалах и этапах восстановления.', 'Запишите, что хотели бы обсудить на встрече.'],
-    aesthetic: ['Подумайте, какие детали улыбки хотите обсудить.', 'Запишите вопросы о возможных подходах и их ограничениях.', 'Отметьте, что для вас важнее всего при выборе.'],
-    treatment: ['Запишите, что хотите обсудить на приёме.', 'Возьмите имеющиеся снимки и заключения.', 'Отметьте вопросы об этапах лечения.']
+
+  // The form is self-contained: no endpoint, analytics event, browser storage or download.
+  // method="dialog" also prevents a navigation if the listener has not initialized.
+  const form = one('#visit-application'), fields = one('#application-fields'), purpose = one('#purpose'),
+    doctor = one('#visit-doctor'), name = one('#visit-name'), contact = one('#visit-contact'),
+    channelLabel = one('#visit-contact-label'), receipt = one('#appointment-result');
+  if (!form || !fields || !purpose || !doctor || !name || !contact || !receipt) return;
+  const channels = {
+    call: {title:'Звонок', label:'Номер телефона', placeholder:'+7 999 123-45-67', type:'tel'},
+    telegram: {title:'Telegram', label:'Телефон или имя в Telegram', placeholder:'@username или номер телефона', type:'text'},
+    whatsapp: {title:'WhatsApp', label:'Телефон в WhatsApp', placeholder:'+7 999 123-45-67', type:'tel'}
   };
-  const legacyTopics = new Map([['Первая консультация','first'], ['Профилактика','care'], ['Лечение зубов','treatment'], ['Восстановление','restore'], ['Эстетика улыбки','aesthetic']]);
-  const topicKey = () => legacyTopics.get(purpose.value) || purpose.value || 'first';
-  const topicLabel = () => text(purpose.selectedOptions[0]?.textContent) || 'Первая консультация';
-  const checklistLines = () => prompts[topicKey()] || prompts.first;
-  let specialist = '', specialtyTopic = '';
-  const setFeedback = value => { if (feedback) feedback.textContent = value; };
-  function setTopic(key) {
-    if (!key) return false;
-    const option = Array.from(purpose.options).find(o => o.value === key || legacyTopics.get(o.value) === key || text(o.textContent) === key);
-    if (!option) return false;
-    purpose.value = option.value; return true;
+  const radios = all('input[name="forma-channel"]', form);
+  const channel = () => radios.find(el => el.checked)?.value || 'call';
+  const channelInfo = () => channels[channel()];
+  const validation = new Map([[name,one('#visit-name-error')],[contact,one('#visit-contact-error')]]);
+  const phoneOk = value => /^[+]?[0-9][0-9 ()–-]*$/u.test(value) && /^\d{7,15}$/u.test(value.replace(/\D/g,''));
+  function messageFor(input) {
+    const value = input.value.trim();
+    if (input === name) return /\p{L}/u.test(value) ? '' : 'Введите имя, по которому к вам можно обратиться.';
+    if (phoneOk(value) || (channel() === 'telegram' && /^@?[A-Za-z][A-Za-z0-9_]{3,31}$/u.test(value))) return '';
+    return channel() === 'telegram' ? 'Введите номер телефона или имя пользователя Telegram, например @username.' : 'Укажите номер телефона, включая код страны.';
   }
-  function syncPlan() {
-    checklist.replaceChildren(...checklistLines().map(label => {
-      const li = document.createElement('li'); li.textContent = label; return li;
-    }));
-    const chosen = one('[data-chosen-specialist]');
-    if (chosen) { chosen.hidden = !specialist; chosen.textContent = specialist ? 'Специалист: '+specialist : ''; }
-    setFeedback('');
+  function markField(input, message) {
+    const hint = validation.get(input);
+    hint.textContent = message;
+    hint.hidden = !message;
+    if (message) input.setAttribute('aria-invalid','true');
+    else input.removeAttribute('aria-invalid');
   }
-  function forgetSpecialist() { specialist = ''; specialtyTopic = ''; }
+  function renderChannel(wipe) {
+    const spec = channelInfo();
+    if (wipe) contact.value = '';
+    channelLabel.textContent = spec.label;
+    contact.type = spec.type;
+    contact.inputMode = spec.type;
+    contact.placeholder = spec.placeholder;
+    contact.autocapitalize = 'none';
+    contact.spellcheck = false;
+    markField(contact,'');
+  }
+  for (const [input] of validation) {
+    input.addEventListener('blur', () => { if (input.value) markField(input,messageFor(input)); });
+    input.addEventListener('input', () => { if (input.hasAttribute('aria-invalid')) markField(input,messageFor(input)); });
+  }
+  for (const radio of radios) radio.addEventListener('change', () => renderChannel(true));
   purpose.addEventListener('change', () => {
-    if (specialtyTopic && specialtyTopic !== topicKey()) forgetSpecialist();
-    syncPlan();
+    if (purpose.value !== 'first' && purpose.value !== doctor.value) doctor.value = '';
   });
-  for (const trigger of all('[data-plan-link],[data-purpose],[data-team-select]')) {
-    trigger.addEventListener('click', () => {
-      const card = trigger.closest('[data-team-card]');
-      if (trigger.hasAttribute('data-team-select')) {
-        const key = trigger.dataset.purpose || card?.dataset.specialty?.split(/[\s,]+/)[0];
-        if (key) setTopic(key);
-        specialist = text(trigger.dataset.specialist || card?.dataset.specialist || (card && one('h3,h4',card)?.textContent));
-        specialtyTopic = topicKey();
-      } else if (setTopic(trigger.dataset.purpose) && specialtyTopic !== topicKey()) {
-        forgetSpecialist();
-      }
-      syncPlan();
-    });
+  doctor.addEventListener('change', () => { if (doctor.value) purpose.value = doctor.value; });
+  function formMode() {
+    receipt.hidden = true; form.hidden = false;
+    for (const key of ['purpose','doctor','channel']) one('[data-confirm-'+key+']').textContent = '';
+    one('[data-confirm-doctor-row]').hidden = true;
   }
-  syncPlan();
-  window.addEventListener('pageshow', () => {
-    if (specialtyTopic && specialtyTopic !== topicKey()) forgetSpecialist();
-    syncPlan();
+  for (const link of all('a[href="#visit"]')) link.addEventListener('click', () => {
+    formMode();
+    if (link.hasAttribute('data-team-select')) { doctor.value = link.dataset.purpose || ''; if (doctor.value) purpose.value = doctor.value; }
   });
-
-  function download(name, type, content) {
-    const url = URL.createObjectURL(new Blob([content], {type}));
-    const link = document.createElement('a'); link.href = url; link.download = name;
-    document.body.append(link); link.click(); link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 8000);
+  function clearContact() {
+    name.value = ''; contact.value = '';
+    for (const [input] of validation) markField(input,'');
   }
-  function planLines() {
-    const rows = selectedServices();
-    const lines = ['Тема: ' + topicLabel()];
-    if (specialist) lines.push('Специалист: ' + specialist);
-    if (rows.length) lines.push('', 'Выбранные услуги:', ...rows.map(({label, price}) => label + ': от ' + money(price)), 'Ориентировочная сумма: от ' + money(rows.reduce((sum,row) => sum+row.price,0)) + '.', 'Состав и стоимость плана уточняют на консультации.');
-    lines.push('', 'Что подготовить:', ...checklistLines().map((t,i) => (i+1) + '. ' + t));
-    return lines;
-  }
-  const tools = one('.planner-tools'); if (tools) tools.hidden = false;
-  one('#save-note')?.addEventListener('click', () => {
-    download('forma-pamyatka.txt','text/plain;charset=utf-8','\uFEFF'+['ФОРМА', 'Памятка перед визитом', '', ...planLines(), '', 'Памятка для подготовки. Визит не забронирован.', ''].join('\r\n'));
-    setFeedback('Памятка подготовлена в текстовом файле.');
-  });
-
-  const form = one('#reminder'), date = one('#visit-date'), show = one('#show-reminder');
-  if (!form || !date || !show) return;
-  const ymd = d => [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
-  function initDate() {
-    const today = new Date(); date.min = ymd(today);
-    if (!date.value || date.value < date.min) { today.setDate(today.getDate()+1); date.value = ymd(today); }
-  }
-  show.addEventListener('click', () => {
-    form.hidden = !form.hidden; show.setAttribute('aria-expanded', String(!form.hidden)); setFeedback('');
-    if (!form.hidden) { initDate(); date.focus(); }
-  });
-  // RFC 5545 limits content lines to 75 UTF-8 octets (including continuation space).
-  const encoder = new TextEncoder();
-  function fold(line) {
-    let size = 0, out = '';
-    for (const char of line) {
-      const n = encoder.encode(char).length;
-      if (size+n > 75) { out += '\r\n '; size = 1; }
-      out += char; size += n;
-    }
-    return out;
-  }
-  const escapeIcs = value => value.replace(/\\/g,'\\\\').replace(/\r\n|\r|\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,');
   form.addEventListener('submit', event => {
-    event.preventDefault(); date.min = ymd(new Date());
-    if (!form.reportValidity() || !/^\d{4}-\d{2}-\d{2}$/.test(date.value)) return;
-    // All-day local date; next civil day, rather than +24h across DST boundaries.
-    const day = date.value, end = new Date(day+'T12:00:00'); end.setDate(end.getDate()+1);
-    const stamp = new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
-    const summary = 'Подготовиться к визиту: '+topicLabel().toLocaleLowerCase('ru');
-    const description = [...planLines(), '', 'Личное напоминание. Запись на приём не оформлена.'].join('\n');
-    const data = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Forma//Visit Planner//RU','CALSCALE:GREGORIAN','METHOD:PUBLISH','BEGIN:VEVENT','UID:forma-reminder-'+day+'-'+purpose.selectedIndex+'@local.invalid','DTSTAMP:'+stamp,'DTSTART;VALUE=DATE:'+day.replace(/-/g,''),'DTEND;VALUE=DATE:'+ymd(end).replace(/-/g,''),'SUMMARY:'+escapeIcs(summary),'DESCRIPTION:'+escapeIcs(description),'TRANSP:TRANSPARENT','END:VEVENT','END:VCALENDAR'];
-    download('forma-napominanie.ics','text/calendar;charset=utf-8',data.map(fold).join('\r\n')+'\r\n');
-    setFeedback('Файл для календаря подготовлен. Откройте его, чтобы добавить напоминание.');
+    event.preventDefault();
+    let first = null;
+    for (const [input] of validation) {
+      const problem = messageFor(input); markField(input,problem);
+      if (problem && !first) first = input;
+    }
+    if (first) { first.focus(); return; }
+    one('[data-confirm-purpose]').textContent = purpose.selectedOptions[0].textContent;
+    one('[data-confirm-doctor]').textContent = doctor.value ? doctor.selectedOptions[0].textContent : '';
+    one('[data-confirm-doctor-row]').hidden = !doctor.value;
+    one('[data-confirm-channel]').textContent = channelInfo().title;
+    clearContact(); form.reset(); renderChannel(false);
+    form.hidden = true; receipt.hidden = false;
+    one('#appointment-result-title').focus();
   });
+  one('#new-appointment').addEventListener('click', () => { formMode(); purpose.focus(); });
+  window.addEventListener('pagehide', () => { clearContact(); });
+  window.addEventListener('pageshow', event => { if (event.persisted) { clearContact(); formMode(); renderChannel(false); } });
+  form.noValidate = true;
+  renderChannel(false);
+  fields.disabled = false;
 })();
