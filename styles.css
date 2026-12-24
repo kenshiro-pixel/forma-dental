@@ -36,3 +36,5 @@
 /* The interactive orbit is optional; a still remains readable when WebGL is unavailable. */
 .figure-id{letter-spacing:.07em;color:#d0e6df;pointer-events:none}.scanner-field:has([data-tooth-stage]:not([data-render="webgl"])) .figure-id{display:none}.tooth-view:focus-visible{outline:2px solid #9de8d0;outline-offset:-3px;border-radius:7px}.modes button:disabled,.pause:disabled{opacity:.55;cursor:default}
 @media(max-width:620px){.figure-id{font-size:9px;letter-spacing:.02em}}
+
+.tooth-view[data-render="webgl"]{touch-action:none;user-select:none;-webkit-user-select:none}

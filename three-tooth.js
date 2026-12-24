@@ -15,11 +15,11 @@ async function mount(stage) {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const timeArg = new URLSearchParams(location.search).get('t');
   const fixedTime = timeArg !== null && Number.isFinite(Number(timeArg)) ? Math.max(0, Math.min(1e4, Number(timeArg))) : null;
-  let mode = 'enamel', paused = false, inView = true, live = false, disposed = false, looping = false;
+  let mode = 'enamel', paused = false, motionOverride = false, inView = true, live = false, disposed = false, looping = false;
   let context, renderer, resize, intersection, environment, material, scannerMaterial, shadowMaterial, shadowTexture;
   let scene, camera, assembly, scanner, shadow, surface, T;
   let elapsed = fixedTime ?? 0, last = null, lastPaint = -Infinity, scanMix = 0;
-  let drag = null, orbit = 0, easedOrbit = 0, mouseX = 0, mouseY = 0, followX = 0, followY = 0, travel = 0, easedTravel = 0;
+  let drag = null, orbit = 0, easedOrbit = 0, pitchOrbit = 0, easedPitch = 0, travel = 0, easedTravel = 0;
   const canvas = document.createElement('canvas');
   canvas.dataset.toothCanvas = '';
   canvas.setAttribute('aria-hidden', 'true');
@@ -29,15 +29,16 @@ async function mount(stage) {
   const drawables = new Set();
   const uniforms = { uScan:{value:0}, uSection:{value:0} };
   stage.dataset.render = 'loading';
+  const suppressMotion=()=>motion.matches&&!motionOverride;
   function controls() {
     choices.forEach(button => {
       button.disabled = !live;
       button.setAttribute('aria-pressed', String(mode === button.dataset.toothMode));
     });
     if (pause) {
-      pause.disabled = !live || motion.matches;
-      pause.setAttribute('aria-pressed', String(paused || motion.matches));
-      pause.setAttribute('aria-label', motion.matches ? 'Движение отключено в настройках устройства' :
+      pause.disabled = !live;
+      pause.setAttribute('aria-pressed', String(paused || suppressMotion()));
+      pause.setAttribute('aria-label', suppressMotion() ? 'Запустить вращение модели' :
         paused ? 'Возобновить движение модели' : 'Приостановить движение модели');
     }
     stage.dataset.mode = mode;
@@ -62,7 +63,7 @@ async function mount(stage) {
     stage.dataset.render = 'fallback';
     stage.dataset.motion = 'static';
     stage.removeAttribute('tabindex');
-    stage.style.cursor = '';
+    stage.style.cursor = ''; stage.style.touchAction='';
   }
   controls();
   try {
@@ -73,7 +74,7 @@ async function mount(stage) {
     // Reuse the audited Three.js copy shipped with this portfolio. No duplicate package.
     const [library, packet] = await Promise.all([
       import('./vendor/three-0.187.0.min.js'),
-      fetch(new URL('./assets/molar-surface.bin?v=2', import.meta.url), { signal })
+      fetch(new URL('./assets/molar-surface.bin?v=original', import.meta.url), { signal })
         .then(r => { if (!r.ok) throw Error('Missing tooth surface'); return r.arrayBuffer(); })
     ]);
     T = library;
@@ -81,16 +82,16 @@ async function mount(stage) {
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = T.SRGBColorSpace;
     renderer.toneMapping = T.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.01;
+    renderer.toneMappingExposure = 1.03;
     scene = new T.Scene();
     camera = new T.OrthographicCamera(-2,2,2,-2,.1,30);
-    camera.position.set(1.7,2.75,8); camera.lookAt(0,-.055,0);
+    camera.position.set(1.3,2.65,8); camera.lookAt(0,-.055,0);
     environment = softbox(T, renderer); scene.environment = environment.texture;
-    scene.environmentIntensity = .62;
-    scene.add(new T.AmbientLight(0xb9c9de,.29));
+    scene.environmentIntensity = .74;
+    scene.add(new T.AmbientLight(0xbcced4,.23));
     for (const [color,power,x,y,z] of [
-      [0xfff5e1,2.28,-3.3,5.0,4.2], [0xb4dcff,1.00,4.5,1.4,2.6],
-      [0xe3f5ff,1.62,1.5,3.8,-3.1], [0xb6c1d2,.18,-1,-3,2]
+      [0xffedce,1.76,-3.3,4.8,3.6], [0xb8deef,.72,4.5,1.4,2.6],
+      [0xd5f5ff,2.05,1.5,3.8,-3.1], [0xffe6c1,.22,-1,-3,2]
     ]) {
       const light = new T.DirectionalLight(color,power); light.position.set(x,y,z); scene.add(light);
     }
@@ -115,8 +116,8 @@ async function mount(stage) {
     stage.dataset.render = 'webgl'; stage.dataset.triangles = String(surface.index.count / 3);
     stage.setAttribute('tabindex','0');
     stage.setAttribute('role','group');
-    if (!stage.hasAttribute('aria-label')) stage.setAttribute('aria-label','Объёмная модель моляра, вращение 360 градусов. Перетащите или используйте стрелки влево и вправо; Home сбрасывает ручной поворот.');
-    stage.style.touchAction = 'pan-y'; stage.style.cursor = 'grab';
+    if (!stage.hasAttribute('aria-label')) stage.setAttribute('aria-label','Объёмная модель моляра. Вращение 360 градусов по двум осям. Перетащите в любом направлении или используйте четыре клавиши со стрелками. Home сбрасывает ручной поворот.');
+    stage.style.touchAction = 'none'; stage.style.cursor = 'grab';
     controls();
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); fallback(); },{ once:true,signal });
     document.addEventListener('visibilitychange', refresh, {signal});
@@ -130,39 +131,41 @@ async function mount(stage) {
       intersection = new IntersectionObserver(entries => { inView = entries[0].isIntersecting; refresh(); });
       intersection.observe(stage);
     }
-    motion.addEventListener('change', () => { controls(); refresh(); }, {signal});
+    motion.addEventListener('change', () => { motionOverride=false; controls(); refresh(); }, {signal});
     for (const button of choices) button.addEventListener('click', () => {
       const next = button.dataset.toothMode;
       if (!['enamel','scan'].includes(next)) return;
       mode = next; controls(); refresh();
     }, {signal});
-    pause?.addEventListener('click', () => { paused = !paused; controls(); refresh(); }, {signal});
+    pause?.addEventListener('click', () => { if(suppressMotion()){motionOverride=true;paused=false;}else paused=!paused; controls(); refresh(); }, {signal});
     stage.addEventListener('keydown', e => {
-      if (!['ArrowLeft','ArrowRight','Home'].includes(e.key)) return;
-      e.preventDefault(); orbit = e.key === 'Home' ? 0 : orbit + (e.key === 'ArrowRight' ? Math.PI/12 : -Math.PI/12); refresh();
+      if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home'].includes(e.key)) return;
+      e.preventDefault();
+      if(e.key==='Home') { orbit=0; pitchOrbit=0; }
+      else if(e.key==='ArrowLeft'||e.key==='ArrowRight') orbit += e.key==='ArrowRight'?Math.PI/12:-Math.PI/12;
+      else pitchOrbit += e.key==='ArrowDown'?Math.PI/12:-Math.PI/12;
+      refresh();
     }, {signal});
     stage.addEventListener('pointerdown', e => {
       if (e.button !== 0 || !e.isPrimary) return;
-      drag = { id:e.pointerId,x:e.clientX,y:e.clientY,origin:orbit,active:false };
+      drag = { id:e.pointerId,x:e.clientX,y:e.clientY,origin:orbit,pitchOrigin:pitchOrbit,active:true };
+      stage.setPointerCapture(e.pointerId); stage.style.cursor='grabbing';
     }, {signal});
     stage.addEventListener('pointermove', e => {
       const r = stage.getBoundingClientRect();
       if (drag && drag.id === e.pointerId) {
         const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
-        if (!drag.active && Math.abs(dx)>5 && Math.abs(dx)>Math.abs(dy)) {
-          drag.active = true; stage.setPointerCapture(e.pointerId); stage.style.cursor = 'grabbing';
-        }
-        if (drag.active) { orbit = drag.origin + dx / Math.max(140,r.width)*Math.PI*2; refresh(); }
-      } else if (e.pointerType === 'mouse') {
-        mouseX = ((e.clientX-r.left)/r.width-.5)*2;
-        mouseY = ((e.clientY-r.top)/r.height-.5)*2;
+        // Both horizontal and vertical motion are unrestricted, even beyond one revolution.
+        orbit = drag.origin + dx / Math.max(100,r.width*.78)*Math.PI*2;
+        pitchOrbit = drag.pitchOrigin + dy / Math.max(100,r.height*.78)*Math.PI*2;
+        refresh();
       }
     }, {passive:true,signal});
     const endDrag = () => { drag = null; stage.style.cursor = 'grab'; };
     stage.addEventListener('pointerup',endDrag,{signal});
     stage.addEventListener('pointercancel',endDrag,{signal});
     stage.addEventListener('lostpointercapture',endDrag,{signal});
-    stage.addEventListener('pointerleave', () => { mouseX = mouseY = 0; if (drag && !drag.active) endDrag(); }, {signal});
+    stage.addEventListener('pointerleave', () => { if (drag && !stage.hasPointerCapture(drag.id)) endDrag(); }, {signal});
     refresh();
   } catch (error) {
     // JS-disabled / unsupported GPUs and failed local asset loads retain the authored still.
@@ -182,19 +185,23 @@ async function mount(stage) {
   }
   function update(dt, immediate=false) {
     const damp = immediate ? 1 : 1-Math.exp(-7*dt);
-    const free = !paused && !motion.matches;
+    const free = !paused && !suppressMotion();
     scanMix += ((mode==='scan'?1:0)-scanMix)*damp;
     easedOrbit += (orbit-easedOrbit)*damp;
-    followX += ((free?mouseX:0)-followX)*damp; followY += ((free?mouseY:0)-followY)*damp;
+    easedPitch += (pitchOrbit-easedPitch)*damp;
     easedTravel += ((free?travel:0)-easedTravel)*damp;
     const t = elapsed;
-    // A continuous full revolution every 18 seconds; dragging and keyboard add an unrestricted offset.
-    assembly.rotation.set(.27 + .025*Math.sin(t*.51) + followY*.065,
-      -.12 + (t * Math.PI * 2 / 18) + followX*.10 + easedOrbit,
-      -.16 + .018*Math.sin(t*.48));
+    // YXZ keeps yaw around the vertical axis and leaves pitch completely free.
+    // Both angles remain unbounded (one complete manual turn is not clamped).
+    const yawAngle=-.12+(t*Math.PI*2/18)+easedOrbit;
+    const pitchAngle=.23+easedPitch;
+    assembly.rotation.set(pitchAngle,yawAngle,-.12,'YXZ');
     assembly.position.set(0,.085 + .043*Math.sin(t*.84) + easedTravel*.055,0);
-    const yaw=assembly.rotation.y.toFixed(3), scroll=easedTravel.toFixed(3);
+    const yaw=assembly.rotation.y.toFixed(3), pitch=assembly.rotation.x.toFixed(3), scroll=easedTravel.toFixed(3);
     if(stage.dataset.yaw!==yaw) stage.dataset.yaw=yaw;
+    if(stage.dataset.pitch!==pitch) stage.dataset.pitch=pitch;
+    // Quaternion mirrors the actual drawn orientation, independent of Euler wrap.
+    stage.dataset.orientation=assembly.quaternion.toArray().map(n=>n.toFixed(5)).join(',');
     if(stage.dataset.scroll!==scroll) stage.dataset.scroll=scroll;
     const measure = -.07 + .88*Math.sin(t*.79+.21);
     uniforms.uScan.value = scanMix; uniforms.uSection.value = measure;
@@ -208,7 +215,7 @@ async function mount(stage) {
   function refresh() {
     if (!live) return;
     if (!inView || document.hidden) { stop(); stage.dataset.motion='offscreen'; return; }
-    if (motion.matches || paused || fixedTime !== null) {
+    if (suppressMotion() || paused || fixedTime !== null) {
       stop(); stage.dataset.motion=paused?'paused':'static'; paintStatic(); return;
     }
     stage.dataset.motion='running';
@@ -246,8 +253,8 @@ function unpack(buffer,T) {
 
 function enamelMaterial(T,uniforms) {
   const mat = new T.MeshPhysicalMaterial({
-    color:0xffffff, metalness:0., roughness:.30, clearcoat:.37, clearcoatRoughness:.20,
-    ior:1.55, specularIntensity:.77, envMapIntensity:.91
+    color:0xffffff, metalness:0., roughness:.25, clearcoat:.54, clearcoatRoughness:.16,
+    ior:1.54, specularIntensity:.91, envMapIntensity:1.03
   });
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
@@ -260,20 +267,20 @@ function enamelMaterial(T,uniforms) {
         float cervix=.11+.06*sin(vFormaP.x*3.1+vFormaP.z*1.7)+.035*cos(vFormaP.z*4.2);
         float enamel=smoothstep(cervix-.53,cervix+.46,level);
         float tip=smoothstep(-1.32,-.35,level);
-        vec3 rootColor=mix(vec3(.48,.35,.22),vec3(.75,.64,.47),tip);
-        vec3 crownColor=mix(vec3(.83,.79,.69),vec3(.99,.97,.90),smoothstep(.10,.99,level));
+        vec3 rootColor=mix(vec3(.53,.40,.27),vec3(.79,.66,.48),tip);
+        vec3 crownColor=mix(vec3(.86,.78,.62),vec3(.99,.96,.85),smoothstep(.10,.99,level));
         vec3 porcelain=mix(rootColor,crownColor,enamel);
         float fiber=sin(vFormaP.x*64.+vFormaP.z*45.+3.*sin(level*3.2))*sin(level*19.-vFormaP.z*6.);
         vec2 oc=vec2(vFormaP.x+.045*vFormaP.z-.05*(level-.10),-vFormaP.z+.035*vFormaP.x);
         float fissA=(oc.y-.045*sin(oc.x*9.)+.045*oc.x)/.050;
         float fissB=(oc.x+.07*sin(oc.y*7.))/.060;
         float sulcus=(exp(-fissA*fissA)*exp(-pow(abs(oc.x/.62),6.))+.68*exp(-fissB*fissB)*exp(-pow(abs(oc.y/.48),6.)))*smoothstep(.88,1.04,level);
-        porcelain*=1.-min(1.,sulcus)*vec3(.039,.075,.103);
+        porcelain*=1.-min(1.,sulcus)*vec3(.063,.093,.132);
         porcelain*=1.+fiber*.013*(1.-enamel);
         float perikymata=sin(level*112.0+5.0*sin(vFormaP.x*8.0)+3.6*sin(vFormaP.z*7.0));
         float mottle=sin(vFormaP.x*31.+vFormaP.z*23.)*sin(vFormaP.y*26.-vFormaP.z*17.);
         porcelain*=1.0+(.0028*perikymata+.009*mottle)*enamel;
-        vec3 scanTint=mix(vec3(.18,.32,.45),vec3(.54,.77,.84),enamel);
+        vec3 scanTint=mix(vec3(.07,.22,.32),vec3(.26,.64,.70),enamel);
         float lat=abs(fract(level*5.5+.5)-.5);
         float bands=(1.-smoothstep(.011,.026+fwidth(level)*2.,lat))*.22;
         float lon=abs(fract(atan(vFormaP.z,vFormaP.x)*7.0+.5)-.5);
@@ -283,7 +290,7 @@ function enamelMaterial(T,uniforms) {
         vec3 inspected=mix(scanTint,vec3(.68,.95,1.),clamp(slice*.89+bands,0.,1.));
         diffuseColor.rgb*=mix(porcelain,inspected,uScan)*mix(vec3(.57,.53,.48),vec3(1.),vFormaLight);`)
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        roughnessFactor=mix(.51,.28,smoothstep(-.30,.58,vFormaP.y)) + .007*sin(vFormaP.y*91.+vFormaP.x*19.+vFormaP.z*8.) + .07*uScan;`)
+        roughnessFactor=mix(.54,.235,smoothstep(-.30,.58,vFormaP.y)) + .007*sin(vFormaP.y*91.+vFormaP.x*19.+vFormaP.z*8.) + .07*uScan;`)
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
         float microEnamel=smoothstep(-.15,.62,vFormaP.y);
         float fineGrain=sin(vFormaP.x*77.+vFormaP.z*52.+4.*sin(vFormaP.y*37.))*sin(vFormaP.y*80.+vFormaP.z*19.);
@@ -295,7 +302,7 @@ function enamelMaterial(T,uniforms) {
         vec3 surfaceGradient=sign(determinant)*(dFdx(detailHeight)*rx+dFdy(detailHeight)*ry);
         normal=normalize(max(abs(determinant),1e-8)*normal-surfaceGradient*(1.-uScan*.60));`)
       .replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
-        totalEmissiveRadiance+=vec3(.06,.54,.67)*uScan*(1.-smoothstep(.002,.019,abs(vFormaP.y-uSection)));`);
+        totalEmissiveRadiance+=vec3(.08,.72,.83)*uScan*(1.-smoothstep(.002,.019,abs(vFormaP.y-uSection)));`);
   };
   return mat;
 }
