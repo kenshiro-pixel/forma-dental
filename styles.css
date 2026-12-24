@@ -32,3 +32,7 @@
 @media(prefers-reduced-motion:no-preference){.hero-copy>*{animation:appear .72s both cubic-bezier(.2,.74,.24,1)}.hero-copy>:nth-child(2){animation-delay:.06s}.hero-copy>:nth-child(3){animation-delay:.12s}.hero-copy>:nth-child(4){animation-delay:.18s}.hero-copy>:nth-child(5){animation-delay:.24s}@keyframes appear{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}}
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media print{.mast,.skip,.filters,.hero-actions,.route-band,.modes,.pause,.appointment-submit,.card-choice,.foot-back,.compare input,.estimate-picks button{display:none!important}.section{padding-block:24px}.hero,.atlas-body,.faq-grid,.visit-card{display:block}.specimen,.study,.person,.service-card,.planner{break-inside:avoid}.visit-copy{color:#132e30}.visit-copy p,.visit h2 em{color:#00675a}body{background:white}}
+
+/* The interactive orbit is optional; a still remains readable when WebGL is unavailable. */
+.figure-id{letter-spacing:.07em;color:#d0e6df;pointer-events:none}.scanner-field:has([data-tooth-stage]:not([data-render="webgl"])) .figure-id{display:none}.tooth-view:focus-visible{outline:2px solid #9de8d0;outline-offset:-3px;border-radius:7px}.modes button:disabled,.pause:disabled{opacity:.55;cursor:default}
+@media(max-width:620px){.figure-id{font-size:9px;letter-spacing:.02em}}

@@ -18,7 +18,7 @@ async function mount(stage) {
   let mode = 'enamel', paused = false, inView = true, live = false, disposed = false, looping = false;
   let context, renderer, resize, intersection, environment, material, scannerMaterial, shadowMaterial, shadowTexture;
   let scene, camera, assembly, scanner, shadow, surface, T;
-  let elapsed = fixedTime ?? 0, last = null, lastPaint = -Infinity, scanMix = 0, rootMix = 0;
+  let elapsed = fixedTime ?? 0, last = null, lastPaint = -Infinity, scanMix = 0;
   let drag = null, orbit = 0, easedOrbit = 0, mouseX = 0, mouseY = 0, followX = 0, followY = 0, travel = 0, easedTravel = 0;
   const canvas = document.createElement('canvas');
   canvas.dataset.toothCanvas = '';
@@ -27,7 +27,7 @@ async function mount(stage) {
   if (getComputedStyle(stage).position === 'static') stage.style.position = 'relative';
   const originalFallbackHidden = still?.hidden ?? false;
   const drawables = new Set();
-  const uniforms = { uScan:{value:0}, uRoots:{value:0}, uSection:{value:0} };
+  const uniforms = { uScan:{value:0}, uSection:{value:0} };
   stage.dataset.render = 'loading';
   function controls() {
     choices.forEach(button => {
@@ -73,7 +73,7 @@ async function mount(stage) {
     // Reuse the audited Three.js copy shipped with this portfolio. No duplicate package.
     const [library, packet] = await Promise.all([
       import('./vendor/three-0.187.0.min.js'),
-      fetch(new URL('./assets/molar-surface.bin', import.meta.url), { signal })
+      fetch(new URL('./assets/molar-surface.bin?v=2', import.meta.url), { signal })
         .then(r => { if (!r.ok) throw Error('Missing tooth surface'); return r.arrayBuffer(); })
     ]);
     T = library;
@@ -84,7 +84,7 @@ async function mount(stage) {
     renderer.toneMappingExposure = 1.01;
     scene = new T.Scene();
     camera = new T.OrthographicCamera(-2,2,2,-2,.1,30);
-    camera.position.set(1.7,2.4,8); camera.lookAt(0,-.055,0);
+    camera.position.set(1.7,2.75,8); camera.lookAt(0,-.055,0);
     environment = softbox(T, renderer); scene.environment = environment.texture;
     scene.environmentIntensity = .62;
     scene.add(new T.AmbientLight(0xb9c9de,.29));
@@ -115,7 +115,7 @@ async function mount(stage) {
     stage.dataset.render = 'webgl'; stage.dataset.triangles = String(surface.index.count / 3);
     stage.setAttribute('tabindex','0');
     stage.setAttribute('role','group');
-    if (!stage.hasAttribute('aria-label')) stage.setAttribute('aria-label','Объёмная модель моляра. Для поворота используйте стрелки влево и вправо.');
+    if (!stage.hasAttribute('aria-label')) stage.setAttribute('aria-label','Объёмная модель моляра, вращение 360 градусов. Перетащите или используйте стрелки влево и вправо; Home сбрасывает ручной поворот.');
     stage.style.touchAction = 'pan-y'; stage.style.cursor = 'grab';
     controls();
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); fallback(); },{ once:true,signal });
@@ -133,13 +133,13 @@ async function mount(stage) {
     motion.addEventListener('change', () => { controls(); refresh(); }, {signal});
     for (const button of choices) button.addEventListener('click', () => {
       const next = button.dataset.toothMode;
-      if (!['enamel','scan','roots'].includes(next)) return;
+      if (!['enamel','scan'].includes(next)) return;
       mode = next; controls(); refresh();
     }, {signal});
     pause?.addEventListener('click', () => { paused = !paused; controls(); refresh(); }, {signal});
     stage.addEventListener('keydown', e => {
       if (!['ArrowLeft','ArrowRight','Home'].includes(e.key)) return;
-      e.preventDefault(); orbit = e.key === 'Home' ? 0 : orbit + (e.key === 'ArrowRight' ? .26 : -.26); refresh();
+      e.preventDefault(); orbit = e.key === 'Home' ? 0 : orbit + (e.key === 'ArrowRight' ? Math.PI/12 : -Math.PI/12); refresh();
     }, {signal});
     stage.addEventListener('pointerdown', e => {
       if (e.button !== 0 || !e.isPrimary) return;
@@ -184,20 +184,20 @@ async function mount(stage) {
     const damp = immediate ? 1 : 1-Math.exp(-7*dt);
     const free = !paused && !motion.matches;
     scanMix += ((mode==='scan'?1:0)-scanMix)*damp;
-    rootMix += ((mode==='roots'?1:0)-rootMix)*damp;
     easedOrbit += (orbit-easedOrbit)*damp;
     followX += ((free?mouseX:0)-followX)*damp; followY += ((free?mouseY:0)-followY)*damp;
     easedTravel += ((free?travel:0)-easedTravel)*damp;
     const t = elapsed;
-    assembly.rotation.set(.23 + .038*Math.sin(t*.51) + followY*.075 - rootMix*.49 + scanMix*.05,
-      -.12 + .19*Math.sin(t*.38) + followX*.12 + easedOrbit + easedTravel*.9 + rootMix*1.52,
-      -.20 + .026*Math.sin(t*.48) + rootMix*.115);
+    // A continuous full revolution every 18 seconds; dragging and keyboard add an unrestricted offset.
+    assembly.rotation.set(.27 + .025*Math.sin(t*.51) + followY*.065,
+      -.12 + (t * Math.PI * 2 / 18) + followX*.10 + easedOrbit,
+      -.16 + .018*Math.sin(t*.48));
     assembly.position.set(0,.085 + .043*Math.sin(t*.84) + easedTravel*.055,0);
     const yaw=assembly.rotation.y.toFixed(3), scroll=easedTravel.toFixed(3);
     if(stage.dataset.yaw!==yaw) stage.dataset.yaw=yaw;
     if(stage.dataset.scroll!==scroll) stage.dataset.scroll=scroll;
     const measure = -.07 + .88*Math.sin(t*.79+.21);
-    uniforms.uRoots.value = rootMix; uniforms.uScan.value = scanMix; uniforms.uSection.value = measure;
+    uniforms.uScan.value = scanMix; uniforms.uSection.value = measure;
     scanner.position.y = measure; scanner.visible = scanMix>.007; scannerMaterial.opacity = scanMix*.74;
     shadowMaterial.opacity = .24 - .035*Math.sin(t*.84);
   }
@@ -216,7 +216,7 @@ async function mount(stage) {
     looping = true; renderer.setAnimationLoop(stamp => {
       if (stamp-lastPaint < 1000/35 && last!==null) return;
       const dt = last===null ? 0 : Math.min(.09,Math.max(0,(stamp-last)/1000));
-      last=stamp; lastPaint=stamp; elapsed+=dt; update(dt); renderer.render(scene,camera);
+      last=stamp; lastPaint=stamp; if (!drag?.active) elapsed+=dt; update(dt); renderer.render(scene,camera);
     });
   }
 }
@@ -254,7 +254,7 @@ function enamelMaterial(T,uniforms) {
     shader.vertexShader = shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vFormaP; attribute float formaIrradiance; varying float vFormaLight;')
       .replace('#include <begin_vertex>','#include <begin_vertex>\n vFormaP=position; vFormaLight=formaIrradiance;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',`#include <common>
-      varying vec3 vFormaP; varying float vFormaLight; uniform float uScan; uniform float uRoots; uniform float uSection;`)
+      varying vec3 vFormaP; varying float vFormaLight; uniform float uScan; uniform float uSection;`)
       .replace('#include <color_fragment>',`#include <color_fragment>
         float level=vFormaP.y;
         float cervix=.11+.06*sin(vFormaP.x*3.1+vFormaP.z*1.7)+.035*cos(vFormaP.z*4.2);
@@ -270,15 +270,30 @@ function enamelMaterial(T,uniforms) {
         float sulcus=(exp(-fissA*fissA)*exp(-pow(abs(oc.x/.62),6.))+.68*exp(-fissB*fissB)*exp(-pow(abs(oc.y/.48),6.)))*smoothstep(.88,1.04,level);
         porcelain*=1.-min(1.,sulcus)*vec3(.039,.075,.103);
         porcelain*=1.+fiber*.013*(1.-enamel);
-        porcelain=mix(porcelain,mix(vec3(.34,.50,.54),vec3(.77,.85,.85),tip),uRoots*(1.-enamel)*.56);
+        float perikymata=sin(level*112.0+5.0*sin(vFormaP.x*8.0)+3.6*sin(vFormaP.z*7.0));
+        float mottle=sin(vFormaP.x*31.+vFormaP.z*23.)*sin(vFormaP.y*26.-vFormaP.z*17.);
+        porcelain*=1.0+(.0028*perikymata+.009*mottle)*enamel;
         vec3 scanTint=mix(vec3(.18,.32,.45),vec3(.54,.77,.84),enamel);
         float lat=abs(fract(level*5.5+.5)-.5);
-        float bands=(1.-smoothstep(.014,.028+fwidth(level)*2.,lat))*.17;
+        float bands=(1.-smoothstep(.011,.026+fwidth(level)*2.,lat))*.22;
+        float lon=abs(fract(atan(vFormaP.z,vFormaP.x)*7.0+.5)-.5);
+        float meridian=(1.-smoothstep(.009,.025+fwidth(lon),lon))*.075;
+        bands+=meridian;
         float slice=1.-smoothstep(.002,.021+fwidth(level),abs(level-uSection));
         vec3 inspected=mix(scanTint,vec3(.68,.95,1.),clamp(slice*.89+bands,0.,1.));
         diffuseColor.rgb*=mix(porcelain,inspected,uScan)*mix(vec3(.57,.53,.48),vec3(1.),vFormaLight);`)
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        roughnessFactor=mix(.50,.25,smoothstep(-.30,.58,vFormaP.y)) + .07*uScan;`)
+        roughnessFactor=mix(.51,.28,smoothstep(-.30,.58,vFormaP.y)) + .007*sin(vFormaP.y*91.+vFormaP.x*19.+vFormaP.z*8.) + .07*uScan;`)
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        float microEnamel=smoothstep(-.15,.62,vFormaP.y);
+        float fineGrain=sin(vFormaP.x*77.+vFormaP.z*52.+4.*sin(vFormaP.y*37.))*sin(vFormaP.y*80.+vFormaP.z*19.);
+        float subtleRidge=sin(vFormaP.y*112.+5.*sin(vFormaP.x*8.)+3.6*sin(vFormaP.z*7.));
+        float detailHeight=mix(.00042*fineGrain,.00011*subtleRidge+.00012*fineGrain,microEnamel);
+        vec3 sx=dFdx(-vViewPosition);vec3 sy=dFdy(-vViewPosition);
+        vec3 rx=cross(sy,normal);vec3 ry=cross(normal,sx);
+        float determinant=dot(sx,rx)*faceDirection;
+        vec3 surfaceGradient=sign(determinant)*(dFdx(detailHeight)*rx+dFdy(detailHeight)*ry);
+        normal=normalize(max(abs(determinant),1e-8)*normal-surfaceGradient*(1.-uScan*.60));`)
       .replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
         totalEmissiveRadiance+=vec3(.06,.54,.67)*uScan*(1.-smoothstep(.002,.019,abs(vFormaP.y-uSection)));`);
   };
